@@ -11,26 +11,33 @@ type NavSection = 'dashboard' | 'earthquakes' | 'volcanoes' | 'typhoons' | 'floo
 export default function App() {
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('theme') === 'dark');
   const [section, setSection] = useState<NavSection>('dashboard');
-  const [esp32Ip, setEsp32Ip] = useState<string>(() => localStorage.getItem('esp32ip') ?? '');
   const [showSettings, setShowSettings] = useState(false);
-  const [ipDraft, setIpDraft] = useState(esp32Ip);
+  const [ipDraft, setIpDraft] = useState('');
 
-  const { data, connected, refresh } = useDisasterData(esp32Ip || undefined);
+  const { data, connected, esp32Host, refresh, setManualIp } = useDisasterData();
 
-  // Apply dark mode to document
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
     localStorage.setItem('theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
+  function openSettings() {
+    setIpDraft(localStorage.getItem('esp32ip') ?? '');
+    setShowSettings(true);
+  }
+
   function saveIp() {
-    const ip = ipDraft.trim();
-    setEsp32Ip(ip);
-    localStorage.setItem('esp32ip', ip);
+    setManualIp(ipDraft.trim());
     setShowSettings(false);
   }
 
   const criticalAlert = data.alerts.find(a => a.severity === 'critical');
+
+  const connectionLabel = connected
+    ? `Live — ${esp32Host}`
+    : esp32Host
+      ? `Reconnecting (${esp32Host})…`
+      : 'Simulation mode';
 
   return (
     <div className="min-h-screen bg-gray-100 dark:bg-gray-950 transition-colors duration-300">
@@ -38,7 +45,7 @@ export default function App() {
       {/* ===== HEADER ===== */}
       <header className="bg-gradient-to-r from-blue-900 to-blue-700 text-white shadow-lg sticky top-0 z-50">
         <div className="max-w-screen-2xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 font-bold text-lg leading-tight">
+          <div className="flex items-center gap-2 font-bold text-lg leading-tight shrink-0">
             <AlertTriangle size={22} className="text-red-300 shrink-0" />
             <span>Philippines Emergency Operations Center</span>
           </div>
@@ -58,8 +65,9 @@ export default function App() {
               </button>
             ))}
 
+            {/* Only show settings when on a dev machine (host=null means no auto-detect) */}
             <button
-              onClick={() => { setIpDraft(esp32Ip); setShowSettings(true); }}
+              onClick={openSettings}
               className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 transition-colors"
               title="Configure ESP32 IP"
             >
@@ -81,9 +89,12 @@ export default function App() {
               {darkMode ? <Sun size={16} /> : <Moon size={16} />}
             </button>
 
-            <span className="flex items-center gap-1.5 text-xs px-2 py-1 rounded-full bg-white/10 border border-white/20">
-              {connected ? <Wifi size={13} className="text-emerald-300" /> : <WifiOff size={13} className="text-amber-300" />}
-              {connected ? 'ESP32 Live' : 'Simulation'}
+            <span className="flex items-center gap-1.5 text-xs px-2 py-1 rounded-full bg-white/10 border border-white/20 whitespace-nowrap">
+              {connected
+                ? <Wifi size={13} className="text-emerald-300 shrink-0" />
+                : <WifiOff size={13} className="text-amber-300 shrink-0" />
+              }
+              {connectionLabel}
             </span>
           </nav>
         </div>
@@ -91,8 +102,8 @@ export default function App() {
 
       {/* ===== CRITICAL ALERT BANNER ===== */}
       {criticalAlert && (
-        <div className="bg-red-600 text-white px-4 py-2.5 text-sm font-medium flex items-center gap-2 animate-pulse">
-          <AlertTriangle size={16} className="shrink-0" />
+        <div className="bg-red-600 text-white px-4 py-2.5 text-sm font-medium flex items-center gap-2">
+          <AlertTriangle size={16} className="shrink-0 animate-pulse" />
           <span>
             <strong>CRITICAL:</strong> {criticalAlert.title} — {criticalAlert.location}
           </span>
@@ -109,16 +120,28 @@ export default function App() {
                 <X size={20} />
               </button>
             </div>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-              Enter your ESP32-S3's IP address to receive live data via WebSocket. Leave blank to use simulation mode.
-            </p>
-            <input
-              type="text"
-              value={ipDraft}
-              onChange={e => setIpDraft(e.target.value)}
-              placeholder="e.g. 192.168.1.58"
-              className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-800 dark:text-white mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
+
+            {esp32Host && !localStorage.getItem('esp32ip') ? (
+              <div className="text-sm text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 rounded-lg px-4 py-3 mb-4">
+                Auto-connected to <strong>{esp32Host}</strong> (page served from ESP32).
+                No manual IP needed.
+              </div>
+            ) : (
+              <>
+                <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                  When running on a PC browser, enter the ESP32-S3 IP to receive live data.
+                  Leave blank to use simulation mode.
+                </p>
+                <input
+                  type="text"
+                  value={ipDraft}
+                  onChange={e => setIpDraft(e.target.value)}
+                  placeholder="e.g. 192.168.1.58"
+                  className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-800 dark:text-white mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </>
+            )}
+
             <div className="flex gap-2 justify-end">
               <button
                 onClick={() => setShowSettings(false)}
@@ -140,11 +163,9 @@ export default function App() {
       {/* ===== MAIN CONTENT ===== */}
       <main className="max-w-screen-2xl mx-auto px-4 py-6">
 
-        {/* Stats */}
         <StatsGrid data={data} />
 
-        {/* Dashboard: Map + Feed */}
-        {(section === 'dashboard') && (
+        {section === 'dashboard' && (
           <>
             <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-5 mb-6">
               <DisasterMap
@@ -158,7 +179,6 @@ export default function App() {
           </>
         )}
 
-        {/* Earthquakes section */}
         {section === 'earthquakes' && (
           <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden">
             <div className="px-5 py-4 border-b border-gray-200 dark:border-gray-700 font-semibold text-gray-700 dark:text-gray-200">
@@ -175,7 +195,7 @@ export default function App() {
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
                   {data.earthquakes.map(eq => (
-                    <tr key={eq.id} className="hover:bg-gray-50 dark:hover:bg-gray-750 transition-colors">
+                    <tr key={eq.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
                       <td className="px-4 py-3">
                         <span
                           className="font-bold px-2 py-0.5 rounded-full text-white text-xs"
@@ -195,21 +215,24 @@ export default function App() {
           </div>
         )}
 
-        {/* Volcanoes section */}
         {section === 'volcanoes' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {data.volcanoes.map(vol => (
               <div
                 key={vol.name}
-                className={`bg-white dark:bg-gray-800 border rounded-xl p-5 shadow-sm ${vol.alertLevel >= 3 ? 'border-red-400 dark:border-red-600' : vol.alertLevel >= 2 ? 'border-amber-400 dark:border-amber-600' : 'border-gray-200 dark:border-gray-700'}`}
+                className={`bg-white dark:bg-gray-800 border rounded-xl p-5 shadow-sm ${
+                  vol.alertLevel >= 3
+                    ? 'border-red-400 dark:border-red-600'
+                    : vol.alertLevel >= 2
+                      ? 'border-amber-400 dark:border-amber-600'
+                      : 'border-gray-200 dark:border-gray-700'
+                }`}
               >
                 <div className="font-bold text-gray-800 dark:text-white mb-2">{vol.name}</div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full text-white ${vol.alertLevel >= 3 ? 'bg-red-500' : vol.alertLevel >= 2 ? 'bg-amber-500' : 'bg-emerald-500'}`}>
-                    Alert Level {vol.alertLevel}
-                  </span>
-                </div>
-                <div className="text-sm text-gray-500 dark:text-gray-400">Status: {vol.status}</div>
+                <span className={`text-xs font-bold px-2 py-0.5 rounded-full text-white ${vol.alertLevel >= 3 ? 'bg-red-500' : vol.alertLevel >= 2 ? 'bg-amber-500' : 'bg-emerald-500'}`}>
+                  Alert Level {vol.alertLevel}
+                </span>
+                <div className="text-sm text-gray-500 dark:text-gray-400 mt-2">Status: {vol.status}</div>
                 <div className="text-xs text-gray-400 dark:text-gray-500 mt-1">
                   {vol.lat.toFixed(4)}°N, {vol.lng.toFixed(4)}°E
                 </div>
@@ -218,9 +241,11 @@ export default function App() {
           </div>
         )}
 
-        {/* Typhoons section */}
         {section === 'typhoons' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {data.typhoons.length === 0 && (
+              <p className="text-gray-400 dark:text-gray-500 col-span-full text-center py-12">No active typhoons</p>
+            )}
             {data.typhoons.map(typh => (
               <div key={typh.name} className="bg-white dark:bg-gray-800 border border-cyan-300 dark:border-cyan-700 rounded-xl p-5 shadow-sm">
                 <div className="font-bold text-gray-800 dark:text-white text-lg mb-3">{typh.name}</div>
@@ -244,13 +269,9 @@ export default function App() {
                 </div>
               </div>
             ))}
-            {data.typhoons.length === 0 && (
-              <p className="text-gray-400 dark:text-gray-500 col-span-full text-center py-12">No active typhoons</p>
-            )}
           </div>
         )}
 
-        {/* Floods section */}
         {section === 'floods' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {data.floods.map(flood => (
@@ -269,12 +290,13 @@ export default function App() {
             ))}
           </div>
         )}
+
       </main>
 
       {/* ===== FOOTER ===== */}
       <footer className="border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-400 dark:text-gray-500 text-xs px-4 py-3">
         <div className="max-w-screen-2xl mx-auto flex justify-between items-center flex-wrap gap-2">
-          <span>© 2026 Philippines Emergency Operations Center — Real-time Disaster Monitoring System</span>
+          <span>© 2026 Philippines Emergency Operations Center — Real-time Disaster Monitoring</span>
           <span className="flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
             Last updated: {data.lastUpdated.toLocaleTimeString()}
