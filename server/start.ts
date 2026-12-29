@@ -13,9 +13,11 @@ createServer((req, res) => {
   handle(req, res, () => files(req, res));
 }).listen(port, lan ? '0.0.0.0' : '127.0.0.1', () => {
   console.log('Dashboard: http://127.0.0.1:' + port);
-  if (lan) for (const entries of Object.values(networkInterfaces())) {
-    for (const address of entries ?? []) if (address.family === 'IPv4' && !address.internal) {
-      console.log('LAN feed: http://' + address.address + ':' + port + '/api/all');
+  if (lan)
+    for (const entries of Object.values(networkInterfaces())) {
+      for (const address of entries ?? [])
+        if (address.family === 'IPv4' && !address.internal) {
+          console.log('LAN feed: http://' + address.address + ':' + port + '/api/all');
+        }
     }
-  }
 });

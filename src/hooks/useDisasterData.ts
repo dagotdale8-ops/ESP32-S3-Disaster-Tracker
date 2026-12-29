@@ -1,98 +1,135 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { demo } from '../demo.ts';
-import { readSnapshot, type Snapshot } from '../types.ts';
+import { maxPayloadBytes, readSnapshot, type Snapshot } from '../types.ts';
 
-export type Mode = 'public' | 'device' | 'demo';
+export type Connection = { mode: 'public' } | { mode: 'device'; ip: string } | { mode: 'demo' };
+
 interface Result {
-  key: string;
   data?: Snapshot;
   error?: string;
   loading: boolean;
 }
 
-export function useDisasterData(mode: Mode, ip: string) {
-  const [revision, setRevision] = useState(0);
-  const key = mode === 'device' ? mode + ip : mode;
-  const [state, setState] = useState<Result>({ key, loading: true });
-  const [now, setNow] = useState(Date.now);
-  const refresh = useCallback(() => setRevision(n => n + 1), []);
-  useEffect(() => {
-    const clock = setInterval(() => setNow(Date.now()), 30000);
-    return () => clearInterval(clock);
-  }, []);
-  useEffect(() => {
-    if (mode === 'demo') {
-      setState({ key, data: demo(Date.now()), loading: false });
-      return;
+const pollInterval = 60000;
+const retryInterval = 15000;
+
+function subscribe(
+  connection: Exclude<Connection, { mode: 'demo' }>,
+  publish: (value: Result) => void,
+) {
+  let disposed = false;
+  let reconnect: number | undefined;
+  let socket: WebSocket | undefined;
+  let request: AbortController | undefined;
+  let lastPush = 0;
+  const host = connection.mode === 'device' ? connection.ip : undefined;
+  const endpoint = host ? 'http://' + host + '/api/all' : '/api/all';
+
+  function receive(body: unknown) {
+    if (typeof body !== 'string' || new TextEncoder().encode(body).length > maxPayloadBytes) {
+      throw new Error('Invalid snapshot size');
     }
-    let disposed = false;
-    let poll = 0;
-    let reconnect = 0;
-    let socket: WebSocket | undefined;
-    let controller: AbortController | undefined;
-    let lastPush = 0;
-    let generation = 0;
-    const address = mode === 'device' ? 'http://' + ip : '';
-    function receive(body: string) {
-      if (typeof body !== 'string' || new TextEncoder().encode(body).length > 12000) throw new Error('Invalid snapshot size');
-      const data = readSnapshot(JSON.parse(body));
-      setNow(Date.now());
-      setState({ key, data, loading: false });
+    const data = readSnapshot(JSON.parse(body));
+    publish({ data, loading: false });
+  }
+
+  async function fetchSnapshot() {
+    if (disposed || request) return;
+    const current = new AbortController();
+    request = current;
+    const timeout = window.setTimeout(() => current.abort(), retryInterval);
+    try {
+      const response = await fetch(endpoint, {
+        signal: current.signal,
+        cache: 'no-store',
+        redirect: 'error',
+      });
+      if (!response.ok) throw new Error('No snapshot');
+      const body = await response.text();
+      if (!disposed && request === current) receive(body);
+    } catch {
+      if (!disposed && request === current) {
+        const error = host
+          ? 'Device unavailable or snapshot expired. Check the board IP, Wi-Fi and gateway.'
+          : 'Feed server unavailable or snapshot expired. Check the server and retry.';
+        publish({ error, loading: false });
+      }
+    } finally {
+      window.clearTimeout(timeout);
+      if (request === current) request = undefined;
     }
-    function fail() {
-      setState({ key, loading: false, error: mode === 'device'
-        ? 'Device unavailable or snapshot expired. Check the board IP, Wi-Fi and gateway.'
-        : 'Feed server unavailable or snapshot expired. Check the server and retry.' });
+  }
+
+  function connect() {
+    if (disposed || !host) return;
+    try {
+      socket = new WebSocket('ws://' + host + ':81/ws');
+    } catch {
+      return; // HTTP polling continues when the browser blocks the socket.
     }
-    async function request() {
-      const ticket = ++generation;
-      controller?.abort();
-      const current = new AbortController();
-      controller = current;
-      const timeout = window.setTimeout(() => current.abort(), 15000);
-      setState(old => old.key === key ? { ...old, loading: true } : { key, loading: true });
-      try {
-        const response = await fetch(address + '/api/all', { signal: current.signal, cache: 'no-store', redirect: 'error' });
-        if (!response.ok) throw new Error('No snapshot');
-        const text = await response.text();
-        if (!disposed && generation === ticket) receive(text);
-      } catch {
-        if (!disposed && generation === ticket) fail();
-      } finally { clearTimeout(timeout); }
-    }
-    function connect() {
+    socket.onmessage = (event) => {
       if (disposed) return;
-      try { socket = new WebSocket('ws://' + ip + ':81/ws'); }
-      catch { return; } // REST still runs if WebSockets are blocked.
-      socket.onmessage = event => {
-        if (disposed) return;
-        try {
-          receive(event.data);
-          ++generation;
-          controller?.abort();
-          lastPush = Date.now();
-        } catch {
-          lastPush = 0;
-          void request();
-        }
-      };
-      socket.onclose = () => {
+      try {
+        receive(event.data);
+        // A delayed HTTP response must not replace a newer push.
+        request?.abort();
+        request = undefined;
+        lastPush = Date.now();
+      } catch {
         lastPush = 0;
-        if (!disposed) reconnect = window.setTimeout(connect, 15000);
-      };
-    }
-    void request();
-    if (mode === 'device') connect();
-    poll = window.setInterval(() => {
-      if (!lastPush || Date.now() - lastPush > 75000) void request();
-    }, 60000);
-    return () => {
-      disposed = true;
-      controller?.abort();
-      window.clearTimeout(reconnect);
-      window.clearInterval(poll);
-      socket?.close();
+        void fetchSnapshot();
+      }
     };
-  }, [key, mode, ip, revision]);
-  return { ...(state.key === key ? state : { loading: true, data: undefined, error: undefined }), refresh, now };
+    socket.onclose = () => {
+      lastPush = 0;
+      if (!disposed) reconnect = window.setTimeout(connect, retryInterval);
+    };
+  }
+
+  void fetchSnapshot();
+  connect();
+  const poll = window.setInterval(() => {
+    if (Date.now() - lastPush > pollInterval + retryInterval) void fetchSnapshot();
+  }, pollInterval);
+  return () => {
+    disposed = true;
+    request?.abort();
+    window.clearTimeout(reconnect);
+    window.clearInterval(poll);
+    socket?.close();
+  };
+}
+
+export function useDisasterData() {
+  const [connection, setConnection] = useState<Connection>({ mode: 'public' });
+  const [state, setState] = useState<Result>({ loading: true });
+  const [now, setNow] = useState(Date.now);
+
+  function connect(next: Connection) {
+    const time = Date.now();
+    setNow(time);
+    setConnection(next);
+    setState(next.mode === 'demo' ? { data: demo(time), loading: false } : { loading: true });
+  }
+
+  useEffect(() => {
+    if (connection.mode === 'demo') return;
+    const clock = window.setInterval(() => setNow(Date.now()), 30000);
+    const unsubscribe = subscribe(connection, (result) => {
+      setNow(Date.now());
+      setState(result);
+    });
+    return () => {
+      window.clearInterval(clock);
+      unsubscribe();
+    };
+  }, [connection]);
+
+  function refresh() {
+    if (connection.mode === 'demo') return connect({ mode: 'demo' });
+    setState((current) => ({ ...current, loading: true }));
+    setConnection({ ...connection });
+  }
+
+  return { ...state, connection, connect, now, refresh };
 }

@@ -13,11 +13,12 @@
     "test": "node --test tests/*.test.ts",
     "test:e2e": "playwright test",
     "check:feeds": "node scripts/check-feeds.ts",
-    "map:build": "node scripts/regional-map.mjs"
+    "map:build": "node scripts/regional-map.mjs",
+    "format": "prettier --write src server scripts tests *.ts *.js",
+    "format:check": "prettier --check src server scripts tests *.ts *.js"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.2.5",
-    "@types/leaflet": "^1.9.21",
     "fast-xml-parser": "^5.12.2",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.344.0",
@@ -26,19 +27,21 @@
     "sirv": "^3.0.2"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.1",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.56.1",
+    "@types/leaflet": "^1.9.21",
     "@types/node": "^24",
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^6",
-    "eslint": "^9.39.1",
-    "eslint-plugin-react-hooks": "^5.1.0-rc.0",
-    "eslint-plugin-react-refresh": "^0.4.11",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^15.9.0",
+    "prettier": "^3.10.3",
     "topojson-client": "^3.1.0",
     "typescript": "~5.9.3",
-    "typescript-eslint": "^8.49.0",
+    "typescript-eslint": "^8.79.0",
     "vite": "^8",
     "world-atlas": "2.0.2"
   },

@@ -13,29 +13,51 @@ const quake = {
 };
 
 function geojson(features: unknown[], metadata = {}) {
-  return JSON.stringify({ type: 'FeatureCollection', features,
-    metadata: { count: features.length, generated: now, status: 200, ...metadata } });
+  return JSON.stringify({
+    type: 'FeatureCollection',
+    features,
+    metadata: { count: features.length, generated: now, status: 200, ...metadata },
+  });
 }
 
 test('USGS reads longitude first and excludes old, out-of-region and non-earthquake events', () => {
-  const events = parseUsgs(geojson([
-    quake,
-    { ...quake, properties: { ...quake.properties, time: now - week - 1 } },
-    { ...quake, geometry: { ...quake.geometry, coordinates: [130.1, 10, 33] } },
-    { ...quake, properties: { ...quake.properties, type: 'explosion' } },
-  ]), now);
-  assert.deepEqual(events, [{ id: 'demo-123', title: 'Sample place', kind: 'quake',
-    lat: 10.5, lon: 123.4, magnitude: 4.3, depth: 17, time: now }]);
+  const events = parseUsgs(
+    geojson([
+      quake,
+      { ...quake, properties: { ...quake.properties, time: now - week - 1 } },
+      { ...quake, geometry: { ...quake.geometry, coordinates: [130.1, 10, 33] } },
+      { ...quake, properties: { ...quake.properties, type: 'explosion' } },
+    ]),
+    now,
+  );
+  assert.deepEqual(events, [
+    {
+      id: 'demo-123',
+      title: 'Sample place',
+      kind: 'quake',
+      lat: 10.5,
+      lon: 123.4,
+      magnitude: 4.3,
+      depth: 17,
+      time: now,
+    },
+  ]);
   assert.equal(sourceOf(events[0]), 'USGS');
   assert.equal(reportLink(events[0]), 'https://earthquake.usgs.gov/earthquakes/eventpage/demo-123');
 });
 
 test('USGS distinguishes empty results from invalid, stale or incomplete responses', () => {
   assert.deepEqual(parseUsgs(geojson([]), now), []);
-  for (const body of ['{', '{}', geojson([], { generated: now - 31 * minute }),
-    geojson([], { count: 5 }), geojson([], { status: 500 }), geojson([null]),
+  for (const body of [
+    '{',
+    '{}',
+    geojson([], { generated: now - 31 * minute }),
+    geojson([], { count: 5 }),
+    geojson([], { status: 500 }),
+    geojson([null]),
     geojson([{ ...quake, geometry: { type: 'Point', coordinates: [] } }]),
-    geojson([{ ...quake, properties: { ...quake.properties, mag: null } }])]) {
+    geojson([{ ...quake, properties: { ...quake.properties, mag: null } }]),
+  ]) {
     assert.throws(() => parseUsgs(body, now));
   }
 });
@@ -57,26 +79,57 @@ function item(code: string, lat = 12, time = now) {
 
 test('GDACS handles single and multiple items, update time and supported hazard codes', () => {
   const single = parseGdacs(rss(item('FL')), now);
-  assert.deepEqual(single, [{ id: '123', title: 'Example & test', kind: 'flood',
-    lat: 12, lon: 123.75, time: now, level: 'Green' }]);
+  assert.deepEqual(single, [
+    {
+      id: '123',
+      title: 'Example & test',
+      kind: 'flood',
+      lat: 12,
+      lon: 123.75,
+      time: now,
+      level: 'Green',
+    },
+  ]);
   assert.equal(sourceOf(single[0]), 'GDACS');
   assert.equal(reportLink(single[0]), 'https://www.gdacs.org/report.aspx?eventtype=FL&eventid=123');
-  const reports = parseGdacs(rss(item('TC') + item('VO') + item('EQ') +
-    item('FL', 33) + item('VO', 12, now - week - minute)), now);
-  assert.deepEqual(reports.map(r => r.kind), ['cyclone', 'volcano']);
+  const reports = parseGdacs(
+    rss(
+      item('TC') + item('VO') + item('EQ') + item('FL', 33) + item('VO', 12, now - week - minute),
+    ),
+    now,
+  );
+  assert.deepEqual(
+    reports.map((r) => r.kind),
+    ['cyclone', 'volcano'],
+  );
   assert.deepEqual(parseGdacs(rss(item('WF')), now), []);
 });
 
 test('GDACS rejects malformed, unsafe or stale XML and invalid regional records', () => {
-  for (const body of ['<rss>', '<!DOCTYPE rss>' + rss(item('TC')), rss(''),
-    rss(item('VO'), now - 121 * minute), rss(item('TC'), now + 2 * minute),
-    rss(item('FL', NaN)), rss(item('VO').replace('>12</geo:lat>', '></geo:lat>')),
-    rss(item('TC').replace('Green', 'Unrecognized'))]) {
+  for (const body of [
+    '<rss>',
+    '<!DOCTYPE rss>' + rss(item('TC')),
+    rss(''),
+    rss(item('VO'), now - 121 * minute),
+    rss(item('TC'), now + 2 * minute),
+    rss(item('FL', NaN)),
+    rss(item('VO').replace('>12</geo:lat>', '></geo:lat>')),
+    rss(item('TC').replace('Green', 'Unrecognized')),
+  ]) {
     assert.throws(() => parseGdacs(body, now));
   }
 });
 
-test('feed downloads use the configured origin and reject failures and oversized bodies', async t => {
+test('a missing event type must trigger stale handling instead of clearing the cache', () => {
+  for (const type of [undefined, '', '  ']) {
+    const body = geojson([{ ...quake, properties: { ...quake.properties, type } }]);
+    assert.throws(() => parseUsgs(body, now), /Missing USGS event type/);
+  }
+  assert.throws(() => parseGdacs(rss(item(' ')), now), /Missing GDACS event type/);
+  assert.throws(() => parseGdacs(rss(item('')), now), /Missing GDACS event type/);
+});
+
+test('feed downloads use the configured origin and reject failures and oversized bodies', async (t) => {
   const mock = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
   await assert.rejects(download('USGS'), /HTTP 503/);
   const [url, options] = mock.mock.calls[0].arguments;

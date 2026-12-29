@@ -16,7 +16,7 @@ Explore a week of earthquake, volcano, tropical cyclone and flood reports around
 
 ## Quick start
 
-Install [Node.js](https://nodejs.org/) 24 or later with npm. Use 24.12 or later if available. Download this branch from **Code → Download ZIP** and extract it, or check it out with Git. In the folder containing `package.json`, run these commands.
+Install [Node.js](https://nodejs.org/) 24 or later with npm. Download and extract the project from **Code → Download ZIP**, or clone it with Git. In the folder containing `package.json`, run these commands.
 
 ```sh
 npm ci
@@ -42,6 +42,8 @@ With the optional relay, keep the server running with `npm start -- --lan`. The 
 
 ## Reading the map
 
+The dashed outline marks the area used to filter reports. Select a marker or a row to inspect its coordinates. Nearby points separate as the map zooms in. If two reports share the same position, select them individually in the list. **Reset view** restores the regional extent.
+
 | Source | Included reports | Time displayed in Philippine time (UTC+8) |
 | --- | --- | --- |
 | [U.S. Geological Survey](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) · [GeoJSON feed](https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson) | Earthquakes of magnitude 2.5 and above | Earthquake occurrence |
@@ -58,6 +60,7 @@ Run `npm run dev` for local development with Vite and the same feed endpoint. Ru
 
 | Command | Purpose |
 | --- | --- |
+| `npm run format:check` | Check code formatting with Prettier. |
 | `npm run lint` | Check source code with ESLint. |
 | `npm test` | Run the automated tests with local fixtures. |
 | `npm run build` | Type-check the project and build the dashboard. |

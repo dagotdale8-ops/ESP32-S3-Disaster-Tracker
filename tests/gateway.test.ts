@@ -2,28 +2,61 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { api, createGateway } from '../server/gateway.ts';
-import { expiry, limit, readSnapshot, validReport, week, type Report, type Source } from '../src/types.ts';
+import {
+  expiry,
+  limit,
+  readSnapshot,
+  validReport,
+  week,
+  type Report,
+  type Source,
+} from '../src/types.ts';
 
 const now = Date.UTC(2026, 3, 4, 12);
 const minute = 60000;
-const quake: Report = { id: '123', kind: 'quake', lat: 4, lon: 116, title: 'Test ñ',
-  time: now - minute, magnitude: 5, depth: 22 };
-const flood: Report = { id: '123', kind: 'flood', lat: 22, lon: 130, title: 'Sample flood',
-  time: now, level: 'Orange' };
-const load = async (name: Source) => name === 'USGS' ? [quake] : [flood];
+const quake: Report = {
+  id: '123',
+  kind: 'quake',
+  lat: 4,
+  lon: 116,
+  title: 'Test ñ',
+  time: now - minute,
+  magnitude: 5,
+  depth: 22,
+};
+const flood: Report = {
+  id: '123',
+  kind: 'flood',
+  lat: 22,
+  lon: 130,
+  title: 'Sample flood',
+  time: now,
+  level: 'Orange',
+};
+const load = async (name: Source) => (name === 'USGS' ? [quake] : [flood]);
 
 test('report validation includes the region edges and bounds values and identifiers', () => {
   assert.ok(validReport({ ...quake, time: now - week }, now));
   assert.ok(validReport(flood, now));
-  for (const patch of [{ lat: 3.99 }, { lon: 130.1 }, { title: ' ' }, { magnitude: Infinity },
-    { depth: NaN }, { id: '../fake' }, { time: now + minute + 1 }, { kind: 'unknown' }]) {
+  for (const patch of [
+    { lat: 3.99 },
+    { lon: 130.1 },
+    { title: ' ' },
+    { magnitude: Infinity },
+    { depth: NaN },
+    { id: '../fake' },
+    { time: now + minute + 1 },
+    { kind: 'unknown' },
+  ]) {
     assert.equal(validReport({ ...quake, ...patch }, now), false);
   }
 });
 
 test('gateway keeps the newest revision and sorts across independent event types', async () => {
-  const get = createGateway(async name => name === 'USGS' ?
-    [quake, { ...quake, time: quake.time - 1 }] : [flood], () => now);
+  const get = createGateway(
+    async (name) => (name === 'USGS' ? [quake, { ...quake, time: quake.time - 1 }] : [flood]),
+    () => now,
+  );
   const snapshot = readSnapshot(await get(), now);
   assert.deepEqual(snapshot.events, [flood, quake]);
   assert.equal(snapshot.truncated, false);
@@ -33,11 +66,16 @@ test('relay snapshots reject stale, future, duplicate and inconsistent data', as
   const snapshot = await createGateway(load, () => now)();
   assert.throws(() => readSnapshot(snapshot, now + expiry + 1));
   assert.throws(() => readSnapshot(snapshot, now - minute - 1));
-  for (const patch of [{ version: 0 }, { feeds: {} }, { events: [null] },
-    { events: [flood, flood] }, { truncated: 'no' },
+  for (const patch of [
+    { version: 0 },
+    { feeds: {} },
+    { events: [null] },
+    { events: [flood, flood] },
+    { truncated: 'no' },
     { feeds: { ...snapshot.feeds, GDACS: { stale: true, checkedAt: null } } },
     { feeds: { ...snapshot.feeds, USGS: { stale: true, checkedAt: now - 61 * minute } } },
-    { feeds: { ...snapshot.feeds, USGS: { stale: false, checkedAt: now + 1 } } }]) {
+    { feeds: { ...snapshot.feeds, USGS: { stale: false, checkedAt: now + 1 } } },
+  ]) {
     assert.throws(() => readSnapshot({ ...snapshot, ...patch }, now));
   }
 });
@@ -45,10 +83,13 @@ test('relay snapshots reject stale, future, duplicate and inconsistent data', as
 test('concurrent clients share downloads and cached records age out of the rolling week', async () => {
   let clock = now;
   let calls = 0;
-  const get = createGateway(async name => {
-    ++calls;
-    return name === 'USGS' ? [{ ...quake, time: now - week }] : [];
-  }, () => clock);
+  const get = createGateway(
+    async (name) => {
+      ++calls;
+      return name === 'USGS' ? [{ ...quake, time: now - week }] : [];
+    },
+    () => clock,
+  );
   const [a, b] = await Promise.all([get(), get()]);
   assert.deepEqual(a, b);
   assert.equal(a.events.length, 1);
@@ -57,18 +98,21 @@ test('concurrent clients share downloads and cached records age out of the rolli
   assert.equal(calls, 2);
 });
 
-test('an outage preserves stale data for at most an hour and never creates simulated events', async t => {
+test('an outage preserves stale data for at most an hour and never creates simulated events', async (t) => {
   t.mock.method(console, 'warn', () => {});
   let clock = now;
   let offline = true;
   let attempts = 0;
-  const get = createGateway(async name => {
-    if (name === 'USGS') {
-      ++attempts;
-      if (offline) throw new Error('offline');
-    }
-    return load(name);
-  }, () => clock);
+  const get = createGateway(
+    async (name) => {
+      if (name === 'USGS') {
+        ++attempts;
+        if (offline) throw new Error('offline');
+      }
+      return load(name);
+    },
+    () => clock,
+  );
   const initial = readSnapshot(await get(), clock);
   assert.deepEqual(initial.events, [flood]);
   assert.deepEqual(initial.feeds.USGS, { checkedAt: null, stale: true });
@@ -92,10 +136,16 @@ test('an outage preserves stale data for at most an hour and never creates simul
 
 test('snapshot caps count and serialized UTF-8 bytes for the ESP32', async () => {
   for (const title of ['short', '地'.repeat(110)]) {
-    const events = Array.from({ length: limit + 5 }, (_, i) => ({
-      ...quake, id: String(i), time: now - i, title,
+    const events: Report[] = Array.from({ length: limit + 5 }, (_, i) => ({
+      ...quake,
+      id: String(i),
+      time: now - i,
+      title,
     }));
-    const get = createGateway(async name => name === 'USGS' ? events : [], () => now);
+    const get = createGateway(
+      async (name) => (name === 'USGS' ? events : []),
+      () => now,
+    );
     const snapshot = readSnapshot(await get(), now);
     assert.ok(snapshot.truncated);
     assert.ok(Buffer.byteLength(JSON.stringify(snapshot)) <= 12000);
@@ -105,7 +155,7 @@ test('snapshot caps count and serialized UTF-8 bytes for the ESP32', async () =>
   }
 });
 
-test('local HTTP API serves exact byte length, handles failures and delegates non-API routes', async t => {
+test('local HTTP API serves exact byte length, handles failures and delegates non-API routes', async (t) => {
   const get = createGateway(load, () => now);
   let reject = false;
   const handle = api(async () => {
@@ -113,7 +163,7 @@ test('local HTTP API serves exact byte length, handles failures and delegates no
     return get();
   });
   const server = createServer((req, res) => handle(req, res, () => res.writeHead(404).end()));
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const address = server.address();
   assert.ok(address && typeof address !== 'string');

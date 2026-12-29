@@ -9,6 +9,7 @@ Use Node.js 24 and run `npm ci` from the repository root. Start the development 
 Before opening a pull request, run the same checks as [CI](.github/workflows/ci.yml).
 
 ```sh
+npm run format:check
 npm run lint
 npm test
 npm run build
@@ -16,7 +17,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The browser installation is needed once per Playwright version. On Linux, use `npx playwright install --with-deps chromium` if system libraries are missing.
+Use `npm run format` to apply the project's formatting. The browser installation is needed once per Playwright version. On Linux, use `npx playwright install --with-deps chromium` if system libraries are missing.
 
 For feed changes, add a small local fixture and test valid, missing and stale records. Keep simulated events confined to Demo mode. Preserve the distinction between a successful check with zero matches and an unavailable source. Use `npm run check:feeds` separately for a manual check against the providers.
 
