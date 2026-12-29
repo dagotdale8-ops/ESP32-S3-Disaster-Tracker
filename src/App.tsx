@@ -1,308 +1,124 @@
-import React, { useState, useEffect } from 'react';
-import { AlertTriangle, Moon, Sun, Wifi, WifiOff, RefreshCw, Settings, X } from 'lucide-react';
-import { useDisasterData } from './hooks/useDisasterData';
-import StatsGrid from './components/StatsGrid';
-import AlertFeed from './components/AlertFeed';
-import DisasterMap from './components/DisasterMap';
-import Charts from './components/Charts';
-
-type NavSection = 'dashboard' | 'earthquakes' | 'volcanoes' | 'typhoons' | 'floods';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Cpu, Database, Globe2, Moon, Play, Radar, RefreshCw, Sun, X } from 'lucide-react';
+import { useDisasterData, type Mode } from './hooks/useDisasterData.ts';
+import { expiry, sources, week, type Source } from './types.ts';
+import { localTime, privateIp } from './presentation.ts';
+import StatsGrid, { type Filter } from './components/StatsGrid.tsx';
+import DisasterMap from './components/DisasterMap.tsx';
+import AlertFeed from './components/AlertFeed.tsx';
+import Charts from './components/Charts.tsx';
 
 export default function App() {
-  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('theme') === 'dark');
-  const [section, setSection] = useState<NavSection>('dashboard');
-  const [showSettings, setShowSettings] = useState(false);
-  const [ipDraft, setIpDraft] = useState('');
-
-  const { data, connected, esp32Host, refresh, setManualIp } = useDisasterData();
+  const [mode, setMode] = useState<Mode>('public');
+  const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [selected, select] = useState<string>();
+  const choose = useCallback((id: string) => select(old => old === id ? undefined : id), []);
+  const [ip, setIp] = useState('');
+  const [draft, setDraft] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { data, error, loading, now, refresh } = useDisasterData(mode, ip);
+  const isDemo = mode === 'demo';
+  const expired = !isDemo && data && now - data.generatedAt > expiry;
+  const unavailable = (source: Source) => !data || expired || !data.feeds[source].checkedAt;
+  const stale = (source: Source) => !isDemo && data && (data.feeds[source].stale ||
+      now - (data.feeds[source].checkedAt ?? 0) > expiry);
+  const allMissing = sources.every(unavailable);
+  const missing = (kind: Filter) => kind === 'all' ? allMissing : unavailable(kind === 'quake' ? 'USGS' : 'GDACS');
+  const events = useMemo(() => data && !expired ? data.events.filter(item => item.time >= now - week) : [],
+    [now, data, expired]);
+  const shown = useMemo(() => events.filter(event => filter === 'all' || event.kind === filter), [events, filter]);
+  const issue = error || (expired ? 'This snapshot has expired. Refresh to try again.' :
+    sources.filter(stale).map(name => name + (unavailable(name) ? ' unavailable.' : ' delayed. Showing cached reports.')).join(' '));
+  const message = loading && !data ? 'Checking sources…' : missing(filter) ? 'Reports unavailable.' :
+    'No matching reports in the selected feeds. Coverage may be incomplete.';
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
-    localStorage.setItem('theme', darkMode ? 'dark' : 'light');
-  }, [darkMode]);
+    document.documentElement.classList.toggle('dark', dark);
+    localStorage.setItem('theme', dark ? 'dark' : 'light');
+  }, [dark]);
 
-  function openSettings() {
-    setIpDraft(localStorage.getItem('esp32ip') ?? '');
-    setShowSettings(true);
+  function switchTo(value: Mode) {
+    setMode(value);
+    select(undefined);
+    setFilter('all');
   }
 
-  function saveIp() {
-    setManualIp(ipDraft.trim());
-    setShowSettings(false);
-  }
-
-  const criticalAlert = data.alerts.find(a => a.severity === 'critical');
-
-  const connectionLabel = connected
-    ? `Live — ${esp32Host}`
-    : esp32Host
-      ? `Reconnecting (${esp32Host})…`
-      : 'Simulation mode';
-
-  return (
-    <div className="min-h-screen bg-gray-100 dark:bg-gray-950 transition-colors duration-300">
-
-      {/* ===== HEADER ===== */}
-      <header className="bg-gradient-to-r from-blue-900 to-blue-700 text-white shadow-lg sticky top-0 z-50">
-        <div className="max-w-screen-2xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 font-bold text-lg leading-tight shrink-0">
-            <AlertTriangle size={22} className="text-red-300 shrink-0" />
-            <span>Philippines Emergency Operations Center</span>
-          </div>
-
-          <nav className="flex flex-wrap items-center gap-2">
-            {(['dashboard', 'earthquakes', 'volcanoes', 'typhoons', 'floods'] as NavSection[]).map(s => (
-              <button
-                key={s}
-                onClick={() => setSection(s)}
-                className={`px-3 py-1.5 rounded-lg text-sm capitalize transition-colors ${
-                  section === s
-                    ? 'bg-white/30 font-semibold border border-white/60'
-                    : 'bg-white/10 hover:bg-white/20 border border-white/20'
-                }`}
-              >
-                {s}
-              </button>
-            ))}
-
-            {/* Only show settings when on a dev machine (host=null means no auto-detect) */}
-            <button
-              onClick={openSettings}
-              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 transition-colors"
-              title="Configure ESP32 IP"
-            >
-              <Settings size={16} />
-            </button>
-
-            <button
-              onClick={refresh}
-              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 transition-colors"
-              title="Refresh data"
-            >
-              <RefreshCw size={16} />
-            </button>
-
-            <button
-              onClick={() => setDarkMode(d => !d)}
-              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 transition-colors"
-            >
-              {darkMode ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
-
-            <span className="flex items-center gap-1.5 text-xs px-2 py-1 rounded-full bg-white/10 border border-white/20 whitespace-nowrap">
-              {connected
-                ? <Wifi size={13} className="text-emerald-300 shrink-0" />
-                : <WifiOff size={13} className="text-amber-300 shrink-0" />
-              }
-              {connectionLabel}
-            </span>
-          </nav>
+  return <>
+    <header><div className="wrap header">
+      <div className="brand"><span><Radar/></span>Disaster Tracker</div>
+      <nav className="modes" aria-label="Data source">
+        <button aria-pressed={mode === 'public'} onClick={() => switchTo('public')}><Globe2/>Public feeds</button>
+        <button aria-pressed={mode === 'device'} onClick={() => {
+          setDraft(ip || localStorage.getItem('esp32ip') || '');
+          dialog.current?.showModal();
+        }}><Cpu/>ESP32-S3</button>
+        <button aria-pressed={isDemo} onClick={() => switchTo('demo')}><Play/>Demo</button>
+      </nav>
+      <div className="actions">
+        <button title="Refresh snapshot" aria-label="Refresh snapshot" disabled={loading} onClick={refresh}>
+          <RefreshCw className={loading ? 'spin' : ''}/></button>
+        <button aria-label="Dark mode" title="Dark mode" aria-pressed={dark} onClick={() => setDark(!dark)}>
+          {dark ? <Sun/> : <Moon/>}</button>
+      </div>
+    </div></header>
+    <main className="wrap">
+      <div className="intro">
+        <div><h1>Philippines overview</h1>
+          <p>Regional reports · Past 7 days · Philippine time (UTC+8)</p>
         </div>
-      </header>
-
-      {/* ===== CRITICAL ALERT BANNER ===== */}
-      {criticalAlert && (
-        <div className="bg-red-600 text-white px-4 py-2.5 text-sm font-medium flex items-center gap-2">
-          <AlertTriangle size={16} className="shrink-0 animate-pulse" />
-          <span>
-            <strong>CRITICAL:</strong> {criticalAlert.title} — {criticalAlert.location}
-          </span>
+        <div className={'state' + (isDemo || issue ? ' warn' : '')} role="status">
+          <i/>{isDemo ? 'Simulation · Sample data only' : loading ? 'Checking sources…' :
+            issue ? 'Data incomplete' : (mode === 'device' ? 'Relay ' + ip : 'Public feeds') + ' · ' + localTime(data!.generatedAt)}
         </div>
-      )}
-
-      {/* ===== SETTINGS MODAL ===== */}
-      {showSettings && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-6 w-full max-w-sm mx-4">
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-lg font-bold text-gray-800 dark:text-white">ESP32 Connection</h2>
-              <button onClick={() => setShowSettings(false)} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
-                <X size={20} />
-              </button>
-            </div>
-
-            {esp32Host && !localStorage.getItem('esp32ip') ? (
-              <div className="text-sm text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 rounded-lg px-4 py-3 mb-4">
-                Auto-connected to <strong>{esp32Host}</strong> (page served from ESP32).
-                No manual IP needed.
-              </div>
-            ) : (
-              <>
-                <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-                  When running on a PC browser, enter the ESP32-S3 IP to receive live data.
-                  Leave blank to use simulation mode.
-                </p>
-                <input
-                  type="text"
-                  value={ipDraft}
-                  onChange={e => setIpDraft(e.target.value)}
-                  placeholder="e.g. 192.168.1.58"
-                  className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-900 text-gray-800 dark:text-white mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </>
-            )}
-
-            <div className="flex gap-2 justify-end">
-              <button
-                onClick={() => setShowSettings(false)}
-                className="px-4 py-2 rounded-lg text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={saveIp}
-                className="px-4 py-2 rounded-lg text-sm bg-blue-600 text-white hover:bg-blue-700 transition-colors"
-              >
-                Connect
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ===== MAIN CONTENT ===== */}
-      <main className="max-w-screen-2xl mx-auto px-4 py-6">
-
-        <StatsGrid data={data} />
-
-        {section === 'dashboard' && (
-          <>
-            <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-5 mb-6">
-              <DisasterMap
-                earthquakes={data.earthquakes}
-                volcanoes={data.volcanoes}
-                typhoons={data.typhoons}
-              />
-              <AlertFeed alerts={data.alerts} connected={connected} />
-            </div>
-            <Charts data={data} />
-          </>
-        )}
-
-        {section === 'earthquakes' && (
-          <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden">
-            <div className="px-5 py-4 border-b border-gray-200 dark:border-gray-700 font-semibold text-gray-700 dark:text-gray-200">
-              Recent Earthquakes — {data.earthquakes.length} events
-            </div>
-            <div className="overflow-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50 dark:bg-gray-900 text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  <tr>
-                    {['Magnitude', 'Region', 'Depth (km)', 'Time'].map(h => (
-                      <th key={h} className="px-4 py-3 text-left">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                  {data.earthquakes.map(eq => (
-                    <tr key={eq.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
-                      <td className="px-4 py-3">
-                        <span
-                          className="font-bold px-2 py-0.5 rounded-full text-white text-xs"
-                          style={{ background: eq.magnitude >= 6 ? '#ef4444' : eq.magnitude >= 5 ? '#f59e0b' : eq.magnitude >= 3 ? '#eab308' : '#10b981' }}
-                        >
-                          M{eq.magnitude.toFixed(1)}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-gray-700 dark:text-gray-300">{eq.region}</td>
-                      <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{eq.depth}</td>
-                      <td className="px-4 py-3 text-gray-500 dark:text-gray-400 text-xs">{eq.timestamp}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {section === 'volcanoes' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {data.volcanoes.map(vol => (
-              <div
-                key={vol.name}
-                className={`bg-white dark:bg-gray-800 border rounded-xl p-5 shadow-sm ${
-                  vol.alertLevel >= 3
-                    ? 'border-red-400 dark:border-red-600'
-                    : vol.alertLevel >= 2
-                      ? 'border-amber-400 dark:border-amber-600'
-                      : 'border-gray-200 dark:border-gray-700'
-                }`}
-              >
-                <div className="font-bold text-gray-800 dark:text-white mb-2">{vol.name}</div>
-                <span className={`text-xs font-bold px-2 py-0.5 rounded-full text-white ${vol.alertLevel >= 3 ? 'bg-red-500' : vol.alertLevel >= 2 ? 'bg-amber-500' : 'bg-emerald-500'}`}>
-                  Alert Level {vol.alertLevel}
-                </span>
-                <div className="text-sm text-gray-500 dark:text-gray-400 mt-2">Status: {vol.status}</div>
-                <div className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-                  {vol.lat.toFixed(4)}°N, {vol.lng.toFixed(4)}°E
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {section === 'typhoons' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {data.typhoons.length === 0 && (
-              <p className="text-gray-400 dark:text-gray-500 col-span-full text-center py-12">No active typhoons</p>
-            )}
-            {data.typhoons.map(typh => (
-              <div key={typh.name} className="bg-white dark:bg-gray-800 border border-cyan-300 dark:border-cyan-700 rounded-xl p-5 shadow-sm">
-                <div className="font-bold text-gray-800 dark:text-white text-lg mb-3">{typh.name}</div>
-                <div className="grid grid-cols-2 gap-3 text-sm">
-                  <div>
-                    <div className="text-xs text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-0.5">Category</div>
-                    <div className="font-bold text-cyan-600 dark:text-cyan-400 text-xl">{typh.category}</div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-0.5">Wind Speed</div>
-                    <div className="font-semibold text-gray-700 dark:text-gray-200">{typh.windSpeed} km/h</div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-0.5">Pressure</div>
-                    <div className="font-semibold text-gray-700 dark:text-gray-200">{typh.pressure} hPa</div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-0.5">Position</div>
-                    <div className="text-gray-600 dark:text-gray-300 text-xs">{typh.lat}°N, {typh.lng}°E</div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {section === 'floods' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {data.floods.map(flood => (
-              <div
-                key={flood.province}
-                className={`bg-white dark:bg-gray-800 border rounded-xl p-5 shadow-sm ${flood.intensity === 'High' ? 'border-blue-500 dark:border-blue-600' : 'border-gray-200 dark:border-gray-700'}`}
-              >
-                <div className="font-bold text-gray-800 dark:text-white mb-2">{flood.province}</div>
-                <span className={`text-xs font-bold px-2 py-0.5 rounded-full text-white ${flood.intensity === 'High' ? 'bg-blue-600' : flood.intensity === 'Moderate' ? 'bg-blue-400' : 'bg-emerald-500'}`}>
-                  {flood.intensity}
-                </span>
-                <div className="text-sm text-gray-500 dark:text-gray-400 mt-2">
-                  Affected areas: <span className="font-semibold text-gray-700 dark:text-gray-200">{flood.affectedAreas}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-      </main>
-
-      {/* ===== FOOTER ===== */}
-      <footer className="border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-gray-400 dark:text-gray-500 text-xs px-4 py-3">
-        <div className="max-w-screen-2xl mx-auto flex justify-between items-center flex-wrap gap-2">
-          <span>© 2026 Philippines Emergency Operations Center — Real-time Disaster Monitoring</span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            Last updated: {data.lastUpdated.toLocaleTimeString()}
-          </span>
-        </div>
+      </div>
+      {isDemo && <div className="notice demo">Demo mode. Every event shown is fictional.</div>}
+      {issue && <div className="notice" role="alert">{issue}</div>}
+      {data?.truncated && <div className="notice">Results limited to the newest {events.length} reports.</div>}
+      <StatsGrid events={events} filter={filter} onFilter={value => { setFilter(value); select(undefined); }} unavailable={missing}/>
+      <div className="grid">
+        <DisasterMap events={shown} selected={selected} choose={choose}/>
+        <AlertFeed events={shown} selected={selected} choose={choose} isDemo={isDemo} message={message}/>
+        {!missing(filter) && shown.length > 0 ? <Charts now={now} events={shown}/> :
+          <div className="panel empty">{message}</div>}
+        <section className="panel sources">
+          <div className="panelHead"><h2><Database/>Data sources</h2><small>{isDemo ? 'Practice' : 'Last successful check'}</small></div>
+          {isDemo ? <p>Example reports generated in your browser. Switch to Public feeds to check real sources.</p> :
+            sources.map(source => <div className="source" key={source}>
+              <div><a href={source === 'USGS' ? 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php' : 'https://www.gdacs.org/'}
+                target="_blank" rel="noreferrer">{source}</a>
+                <small>{source === 'USGS' ? 'Earthquakes · M2.5+' : 'Cyclones, volcanoes and floods'}</small></div>
+              <span className={unavailable(source) || stale(source) ? 'delayed' : ''}>
+                {unavailable(source) ? loading ? 'Checking…' : 'Unavailable' :
+                  (stale(source) ? 'Cached · ' : '') + localTime(data!.feeds[source].checkedAt!)}
+              </span>
+            </div>)}
+        </section>
+      </div>
+      <footer>For reference only. Reports can be delayed or incomplete. Follow official advisories from{' '}
+        <a href="https://www.phivolcs.dost.gov.ph/">PHIVOLCS</a>, <a href="https://www.pagasa.dost.gov.ph/">PAGASA</a> and local authorities.
+        <br/>Coverage uses report points within 4–22° N and 116–130° E. GDACS times indicate report updates.{' '}
+        <a href="./notices/licenses.txt">Software credits</a>
       </footer>
-    </div>
-  );
+    </main>
+    <dialog ref={dialog} aria-labelledby="setup">
+      <form onSubmit={e => {
+        e.preventDefault();
+        if (!privateIp(draft.trim())) return;
+        setIp(draft.trim());
+        localStorage.setItem('esp32ip', draft.trim());
+        switchTo('device');
+        dialog.current?.close();
+      }}>
+        <div className="panelHead"><h2 id="setup"><Cpu/>Connect ESP32-S3</h2>
+          <button type="button" aria-label="Close" onClick={() => dialog.current?.close()}><X/></button>
+        </div>
+        <p>Enter the relay IP printed in the serial monitor. Use the HTTP dashboard on the same trusted Wi-Fi network.</p>
+        <label htmlFor="ip">Board IPv4 address</label>
+        <input id="ip" autoFocus required placeholder="192.168.1.58" value={draft} onChange={e => setDraft(e.target.value)}/>
+        {draft && !privateIp(draft.trim()) && <small>Use a private IPv4 address without a port or scheme.</small>}
+        <button type="submit" disabled={!privateIp(draft.trim())}>Connect</button>
+      </form>
+    </dialog>
+  </>;
 }

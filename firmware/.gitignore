@@ -1,0 +1,4 @@
+.pio/
+include/tracker_config.h
+.vscode/
+*.bin

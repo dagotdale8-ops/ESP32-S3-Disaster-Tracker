@@ -1,77 +1,46 @@
-import React from 'react';
-import { DisasterAlert } from '../types';
-import { AlertTriangle, Activity, Wind, Droplets } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { ArrowUpRight, ChevronDown, List, MapPin } from 'lucide-react';
+import { categories, keyOf, localTime } from '../presentation.ts';
+import { reportLink, sourceOf, type Report } from '../types.ts';
 
-interface Props {
-  alerts: DisasterAlert[];
-  connected: boolean;
-}
-
-const iconMap = {
-  earthquake: Activity,
-  volcano: AlertTriangle,
-  typhoon: Wind,
-  flood: Droplets,
-};
-
-const severityStyles = {
-  critical: {
-    border: 'border-l-red-500',
-    bg: 'bg-red-50 dark:bg-red-950/20',
-    badge: 'bg-red-500',
-  },
-  warning: {
-    border: 'border-l-amber-500',
-    bg: 'bg-amber-50 dark:bg-amber-950/20',
-    badge: 'bg-amber-500',
-  },
-  info: {
-    border: 'border-l-blue-500',
-    bg: 'bg-blue-50 dark:bg-blue-950/20',
-    badge: 'bg-blue-500',
-  },
-};
-
-export default function AlertFeed({ alerts, connected }: Props) {
-  return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden shadow-sm flex flex-col" style={{ height: 520 }}>
-      <div className="bg-blue-800 dark:bg-blue-900 text-white px-4 py-3 flex justify-between items-center shrink-0">
-        <span className="font-semibold text-sm tracking-wide">Live Alert Feed</span>
-        <div className="flex items-center gap-2 text-xs">
-          <span
-            className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`}
-          />
-          <span>{connected ? 'ESP32 Live' : 'Simulation'}</span>
-        </div>
-      </div>
-
-      <div className="overflow-y-auto flex-1">
-        {alerts.length === 0 && (
-          <p className="text-center text-gray-400 dark:text-gray-500 py-8 text-sm">No active alerts</p>
-        )}
-        {alerts.map((alert, idx) => {
-          const Icon = iconMap[alert.type];
-          const s = severityStyles[alert.severity];
-          return (
-            <div
-              key={idx}
-              className={`border-b border-gray-100 dark:border-gray-700 border-l-4 ${s.border} ${s.bg} px-4 py-3`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <span className={`text-white text-xs font-bold px-2 py-0.5 rounded-full uppercase ${s.badge}`}>
-                  {alert.severity}
-                </span>
-                <Icon size={13} className="text-gray-500 dark:text-gray-400 shrink-0" />
-                <span className="text-sm font-semibold text-gray-800 dark:text-gray-100 leading-tight">
-                  {alert.title}
-                </span>
-              </div>
-              <div className="text-xs text-gray-500 dark:text-gray-400 ml-0.5">{alert.location}</div>
-              <div className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">{alert.description}</div>
-            </div>
-          );
-        })}
-      </div>
+export default function AlertFeed({ events, selected, choose, isDemo, message }: {
+  events: Report[], selected?: string, choose: (id: string) => void, isDemo: boolean, message: string
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = list.current;
+    const active = box?.querySelector<HTMLElement>('.expanded');
+    if (box && active && (active.offsetTop < box.scrollTop ||
+        active.offsetTop + active.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = active.offsetTop;
+  }, [selected]);
+  return <section className="panel reports">
+    <div className="panelHead"><h2><List/>Latest reports</h2><small>Manila time</small></div>
+    <div ref={list} className="reportList">
+      {events.length === 0 && <p className="empty">{message}</p>}
+      {events.map(item => {
+        const { Icon, singular } = categories[item.kind];
+        const key = keyOf(item);
+        const active = selected === key;
+        return <article className={item.kind + (active ? ' expanded' : '')} key={key}>
+          <button className="report" onClick={() => choose(key)} aria-expanded={active}>
+            <span className="glyph"><Icon/></span>
+            <span className="copy">
+              <span className="line"><strong>{singular}{item.kind === 'quake' && ' · M' + item.magnitude?.toFixed(1)}</strong>
+                <time dateTime={new Date(item.time).toISOString()}>{localTime(item.time)}</time>
+              </span>
+              <span className="place">{item.title}</span>
+            </span>
+            <ChevronDown className="chevron"/>
+          </button>
+          {active && <div className="detail">
+            <p><MapPin/> {item.lat.toFixed(3)}° N, {item.lon.toFixed(3)}° E</p>
+            <p>{item.kind === 'quake' ? 'Depth: ' + item.depth?.toFixed(1) + ' km' :
+              (isDemo ? 'Example level: ' : 'GDACS level: ') + item.level + ' · Time of update'}</p>
+            {isDemo ? <b>Simulated example</b> :
+              <a href={reportLink(item)} target="_blank" rel="noreferrer">View {sourceOf(item)} report <ArrowUpRight/></a>}
+          </div>}
+        </article>;
+      })}
     </div>
-  );
+  </section>;
 }

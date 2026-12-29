@@ -1,140 +1,74 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { LocateFixed, Map as MapIcon } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Earthquake, Volcano, Typhoon } from '../types';
+import { categories, keyOf } from '../presentation.ts';
+import { region, type Report } from '../types.ts';
 
-// We use only circleMarker — no default PNG icons needed from any CDN.
+const extent: L.LatLngBoundsExpression = [[region.south, region.west], [region.north, region.east]];
+const labels: [number, number, string, string][] = [
+  [17.4, 121.4, 'LUZON', 'island'], [10.2, 121.4, 'VISAYAS', 'island'],
+  [6.9, 124.6, 'MINDANAO', 'island'], [13.5, 129.3, 'Philippine Sea', 'water'],
+  [8, 119.5, 'Sulu Sea', 'water'], [16, 115, 'South China Sea', 'water wide'],
+  [14.6, 120.98, 'Manila', 'city'], [10.32, 123.9, 'Cebu', 'city'],
+  [5, 114.8, 'BORNEO', 'island wide'],
+];
 
-interface Props {
-  earthquakes: Earthquake[];
-  volcanoes: Volcano[];
-  typhoons: Typhoon[];
-}
-
-function getMagnitudeColor(mag: number) {
-  if (mag >= 6) return '#ef4444';
-  if (mag >= 5) return '#f59e0b';
-  if (mag >= 3) return '#eab308';
-  return '#10b981';
-}
-
-export default function DisasterMap({ earthquakes, volcanoes, typhoons }: Props) {
-  const mapRef = useRef<L.Map | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const eqLayerRef = useRef<L.LayerGroup | null>(null);
-  const volLayerRef = useRef<L.LayerGroup | null>(null);
-  const typhLayerRef = useRef<L.LayerGroup | null>(null);
-
-  // Initialize map once
+export default function DisasterMap({ events, selected, choose }: {
+  events: Report[], selected?: string, choose: (id: string) => void
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const map = useRef<L.Map>();
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
-
-    const map = L.map(containerRef.current, { zoomControl: true }).setView([12.8797, 121.774], 6);
-    mapRef.current = map;
-
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    }).addTo(map);
-
-    eqLayerRef.current = L.layerGroup().addTo(map);
-    volLayerRef.current = L.layerGroup().addTo(map);
-    typhLayerRef.current = L.layerGroup().addTo(map);
-
-    L.control.layers(
-      {},
-      {
-        Earthquakes: eqLayerRef.current,
-        Volcanoes: volLayerRef.current,
-        Typhoons: typhLayerRef.current,
-      },
-      { collapsed: true }
-    ).addTo(map);
-
-    return () => {
-      map.remove();
-      mapRef.current = null;
-    };
+    const node = container.current!;
+    const view = L.map(node, { scrollWheelZoom: false, zoomSnap: 0.25, minZoom: 4, maxZoom: 9,
+      maxBounds: [[-5, 98], [32, 148]], attributionControl: false, preferCanvas: true });
+    map.current = view;
+    view.fitBounds(extent, { padding: [12, 12] });
+    L.control.attribution({ prefix: false }).addAttribution('Natural Earth · Reference map').addTo(view);
+    const controller = new AbortController();
+    fetch('./coast.json', { signal: controller.signal }).then(response => response.json())
+      .then((shapes: [boolean, L.LatLngTuple[]][]) => {
+        if (controller.signal.aborted) return;
+        for (const [ph, line] of shapes) {
+          L.polygon(line, { interactive: false, weight: 0.85, color: ph ? '#88ae9b' : '#a8c2bd',
+            fillColor: ph ? '#f8f8e9' : '#e2ebe2', fillOpacity: 1 }).addTo(view);
+        }
+      }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    for (const [lat, lon, label, style] of labels) {
+      L.marker([lat, lon], { keyboard: false, interactive: false, zIndexOffset: -1000,
+        icon: L.divIcon({ className: 'map-label ' + style, html: label, iconSize: [100, 16] }) }).addTo(view);
+    }
+    const observer = new ResizeObserver(() => view.invalidateSize());
+    observer.observe(node);
+    return () => { controller.abort(); observer.disconnect(); view.remove(); map.current = undefined; };
   }, []);
-
-  // Update earthquake markers
   useEffect(() => {
-    if (!eqLayerRef.current) return;
-    eqLayerRef.current.clearLayers();
-    earthquakes.forEach(eq => {
-      L.circleMarker([eq.lat, eq.lng], {
-        radius: Math.max(eq.magnitude * 2.5, 4),
-        fillColor: getMagnitudeColor(eq.magnitude),
-        color: '#fff',
-        weight: 1,
-        opacity: 1,
-        fillOpacity: 0.8,
-      })
-        .bindPopup(
-          `<b>Earthquake</b><br/>Magnitude: <b>${eq.magnitude}</b><br/>Region: ${eq.region}<br/>Depth: ${eq.depth} km<br/>Time: ${eq.timestamp}`
-        )
-        .addTo(eqLayerRef.current!);
+    const view = map.current!;
+    const group = L.layerGroup().addTo(view);
+    events.forEach(item => {
+      const id = keyOf(item);
+      const active = id === selected;
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'pin ' + item.kind + (active ? ' picked' : '');
+      el.title = categories[item.kind].singular + ' · ' + item.title;
+      el.setAttribute('aria-label', 'Show ' + el.title);
+      el.onclick = () => choose(id);
+      L.marker([item.lat, item.lon], { keyboard: false, zIndexOffset: active ? 1000 : 0,
+        icon: L.divIcon({ className: 'marker', html: el, iconSize: [28, 28] }) }).addTo(group);
+      if (active) view.panInside([item.lat, item.lon], { padding: [45, 45] });
     });
-  }, [earthquakes]);
-
-  // Update volcano markers
-  useEffect(() => {
-    if (!volLayerRef.current) return;
-    volLayerRef.current.clearLayers();
-    volcanoes.forEach(vol => {
-      L.circleMarker([vol.lat, vol.lng], {
-        radius: 9,
-        fillColor: '#8b5cf6',
-        color: '#fff',
-        weight: 1.5,
-        opacity: 1,
-        fillOpacity: 0.9,
-      })
-        .bindPopup(
-          `<b>${vol.name}</b><br/>Alert Level: <b>${vol.alertLevel}</b><br/>Status: ${vol.status}`
-        )
-        .addTo(volLayerRef.current!);
-    });
-  }, [volcanoes]);
-
-  // Update typhoon markers
-  useEffect(() => {
-    if (!typhLayerRef.current) return;
-    typhLayerRef.current.clearLayers();
-    typhoons.forEach(typh => {
-      L.circleMarker([typh.lat, typh.lng], {
-        radius: 12,
-        fillColor: '#06b6d4',
-        color: '#fff',
-        weight: 1.5,
-        opacity: 1,
-        fillOpacity: 0.7,
-      })
-        .bindPopup(
-          `<b>${typh.name}</b><br/>Category: <b>${typh.category}</b><br/>Wind: ${typh.windSpeed} km/h<br/>Pressure: ${typh.pressure} hPa`
-        )
-        .addTo(typhLayerRef.current!);
-    });
-  }, [typhoons]);
-
-  return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden shadow-sm">
-      <div ref={containerRef} style={{ height: 460, width: '100%', zIndex: 10 }} />
-      <div className="px-4 py-3 bg-gray-50 dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700 flex flex-wrap gap-4 text-xs text-gray-600 dark:text-gray-400">
-        {[
-          { color: '#ef4444', label: 'M6+ (Critical)' },
-          { color: '#f59e0b', label: 'M5-5.9 (Major)' },
-          { color: '#eab308', label: 'M3-4.9 (Moderate)' },
-          { color: '#10b981', label: 'M0-2.9 (Minor)' },
-          { color: '#8b5cf6', label: 'Volcano Alert' },
-          { color: '#06b6d4', label: 'Typhoon' },
-        ].map(({ color, label }) => (
-          <span key={label} className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-full shrink-0" style={{ background: color }} />
-            {label}
-          </span>
-        ))}
-      </div>
+    return () => { group.remove(); };
+  }, [events, selected, choose]);
+  return <section className="panel mapPanel" aria-label="Event map">
+    <div className="panelHead"><h2><MapIcon/>Event map</h2>
+      <button className="reset" onClick={() => map.current?.fitBounds(extent, { padding: [12,12] })}>
+        <LocateFixed/> Reset view
+      </button>
     </div>
-  );
+    <div ref={container} className="map" aria-label="Regional map of the Philippines" />
+    {failed && <p role="alert">Coastline unavailable. Use the report list for locations.</p>}
+  </section>;
 }
